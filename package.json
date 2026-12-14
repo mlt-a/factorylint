@@ -1,6 +1,6 @@
 {
   "name": "factorylint",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "ESLint for your AI factory: attest that a factory ran on a commit, and check it in CI.",
   "type": "module",
   "bin": {
