@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { version } from '../src/version.js';
 
 const COMMANDS = {
   init: () => import('../src/commands/init.js'),
@@ -34,8 +34,7 @@ if (command === undefined || command === '-h' || command === '--help' || command
   process.exit(0);
 }
 if (command === '-v' || command === '--version') {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  console.log(pkg.version);
+  console.log(version);
   process.exit(0);
 }
 if (!(command in COMMANDS)) {

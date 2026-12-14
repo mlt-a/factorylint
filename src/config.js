@@ -10,7 +10,26 @@ export const DEFAULTS = Object.freeze({
   bypassLabel: 'factorylint:skip',
 });
 
-const KNOWN_KEYS = new Set(['$schema', ...Object.keys(DEFAULTS)]);
+function fail(message) {
+  throw new Error(`${CONFIG_FILE}: ${message}`);
+}
+
+// Each validator returns the normalized value of its key.
+const VALIDATORS = {
+  severity(value) {
+    if (value !== 'warn' && value !== 'error') fail('severity must be "warn" or "error"');
+    return value;
+  },
+  require(value) {
+    if (!Array.isArray(value)) fail('require must be an array');
+    for (const step of value) if (!isValidStep(step)) fail(`invalid step "${step}"`);
+    return [...new Set(value)];
+  },
+  bypassLabel(value) {
+    if (typeof value !== 'string' || value === '') fail('bypassLabel must be a non-empty string');
+    return value;
+  },
+};
 
 export function parseConfig(text) {
   let raw;
@@ -22,28 +41,11 @@ export function parseConfig(text) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error(`${CONFIG_FILE} must be a JSON object`);
   }
-  for (const key of Object.keys(raw)) {
-    if (!KNOWN_KEYS.has(key)) throw new Error(`${CONFIG_FILE}: unknown key "${key}"`);
-  }
   const config = { ...DEFAULTS, require: [...DEFAULTS.require] };
-  if ('severity' in raw) {
-    if (raw.severity !== 'warn' && raw.severity !== 'error') {
-      throw new Error(`${CONFIG_FILE}: severity must be "warn" or "error"`);
-    }
-    config.severity = raw.severity;
-  }
-  if ('require' in raw) {
-    if (!Array.isArray(raw.require)) throw new Error(`${CONFIG_FILE}: require must be an array`);
-    for (const step of raw.require) {
-      if (!isValidStep(step)) throw new Error(`${CONFIG_FILE}: invalid step "${step}"`);
-    }
-    config.require = [...new Set(raw.require)];
-  }
-  if ('bypassLabel' in raw) {
-    if (typeof raw.bypassLabel !== 'string' || raw.bypassLabel === '') {
-      throw new Error(`${CONFIG_FILE}: bypassLabel must be a non-empty string`);
-    }
-    config.bypassLabel = raw.bypassLabel;
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === '$schema') continue;
+    if (!Object.hasOwn(VALIDATORS, key)) fail(`unknown key "${key}"`);
+    config[key] = VALIDATORS[key](value);
   }
   return config;
 }
@@ -54,8 +56,8 @@ export function loadConfig(root) {
   try {
     text = readFileSync(join(root, CONFIG_FILE), 'utf8');
   } catch (e) {
-    if (e.code === 'ENOENT') return { ...DEFAULTS, require: [...DEFAULTS.require] };
-    throw e;
+    if (e.code !== 'ENOENT') throw e;
+    text = '{}';
   }
   return parseConfig(text);
 }

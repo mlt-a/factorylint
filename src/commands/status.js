@@ -1,34 +1,37 @@
 import { parseArgs } from 'node:util';
-import { coveredSteps, missingSteps, readAttestations } from '../attestation.js';
+import { chainProblems, evaluate, fetchAttestations } from '../attestation.js';
 import { loadConfig } from '../config.js';
-import { hasRemote, repoRoot, revParse } from '../git.js';
+import { REMOTE_OPTION, firstParentChain, headSha, repoRoot, resolveRemote, revParse, short } from '../git.js';
+import { problem } from '../messages.js';
 
 export const USAGE = `Usage: factorylint status [--json] [--remote origin]
 
 Tell whether HEAD is attested and the required steps are covered. Exit 0 if so, 1 if not.`;
 
-export function run(argv, cwd) {
+export function run(argv, cwd, { log = console.log } = {}) {
   const { values } = parseArgs({
     args: argv,
     options: {
       json: { type: 'boolean', default: false },
-      remote: { type: 'string', default: 'origin' },
+      remote: REMOTE_OPTION,
     },
   });
   const root = repoRoot(cwd);
   const config = loadConfig(root);
-  const sha = revParse(root, 'HEAD');
-  if (!sha) throw new Error('no commit to check: HEAD does not exist');
+  const sha = headSha(root);
 
-  const remote = hasRemote(root, values.remote) ? values.remote : undefined;
-  const attestations = readAttestations(root, sha, { remote });
-  const steps = coveredSteps(attestations);
-  const missing = missingSteps(config.require, attestations);
-  const attested = attestations.length > 0;
-  const compliant = attested && missing.length === 0;
+  const remote = resolveRemote(root, values.remote);
+  // The base is the remote's default branch, when known: it lets Update branch merges pass.
+  const base = remote && revParse(root, `${remote}/HEAD`);
+  const baseRef = base ? `${remote}/HEAD` : null;
+  fetchAttestations(root, remote, baseRef ? firstParentChain(root, baseRef, sha) : [sha], { keepLocal: true });
+  const result = evaluate(root, sha, config);
+  const { attestations, steps, missing, attested } = result;
+  const viaBaseMerge = !result.compliant && baseRef !== null && chainProblems(root, sha, baseRef, config).length === 0;
+  const compliant = result.compliant || viaBaseMerge;
 
   if (values.json) {
-    console.log(
+    log(
       JSON.stringify({
         sha,
         attested,
@@ -43,20 +46,19 @@ export function run(argv, cwd) {
     return compliant ? 0 : 1;
   }
 
-  const short = sha.slice(0, 7);
-  if (compliant) {
-    const by = attestations.map((a) => a.factory).join(', ');
-    console.log(`factorylint: OK. ${short} is attested by ${by} (steps: ${steps.join(', ')}).`);
+  if (viaBaseMerge) {
+    log(`factorylint: OK. ${short(sha)} only adds merges of the base branch to an attested commit.`);
     return 0;
   }
-  console.log(
-    attested
-      ? `factorylint: NOT OK. ${short} is attested but misses required steps: ${missing.join(', ')}.`
-      : `factorylint: NOT OK. ${short} is not attested by any factory.`,
+  if (compliant) {
+    const by = attestations.map((a) => a.factory).join(', ');
+    log(`factorylint: OK. ${short(sha)} is attested by ${by} (steps: ${steps.join(', ')}).`);
+    return 0;
+  }
+  log(`factorylint: NOT OK. ${short(sha)} ${problem(result)}.`);
+  log(
+    `Run your team's factory on this commit, or attest it: factorylint attest --by <factory> --steps ${(missing.length > 0 ? missing : config.require).join(',') || '<steps>'}`,
   );
-  console.log(
-    `Run your team's factory on this commit, or attest it: factorylint attest --by <factory> --steps ${missing.join(',')}`,
-  );
-  console.log(`Bypass: a maintainer can add the "${config.bypassLabel}" label to the pull request.`);
+  log(`Bypass: a maintainer can add the "${config.bypassLabel}" label to the pull request.`);
   return 1;
 }

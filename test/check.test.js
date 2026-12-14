@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../src/commands/check.js';
-import { cli, clone, commit, setup, sh } from './helpers.js';
+import { createClient } from '../src/github.js';
+import { advanceMain, cli, commit, setup, sh } from './helpers.js';
 
 const NULL_SHA = '0'.repeat(40);
 
@@ -56,11 +57,9 @@ function feature() {
   return { remote, work };
 }
 
-// Advances origin/main from another clone, then fetches it into `work`.
-function advanceMain(remote, work, file) {
-  const other = clone(remote);
-  commit(other, file);
-  sh(other, 'push', 'origin', 'main');
+// Advances origin/main on the remote, then fetches it into `work`.
+function fetchedAdvance(remote, work, file) {
+  advanceMain(remote, file);
   sh(work, 'fetch', 'origin');
 }
 
@@ -138,7 +137,7 @@ test('Update branch: a clean merge of the base after the attestation passes', as
   const { remote, work } = feature();
   config(work, 'error');
   cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
-  advanceMain(remote, work, 'upstream.txt');
+  fetchedAdvance(remote, work, 'upstream.txt');
   sh(work, 'merge', '--no-ff', '-m', 'Merge main', 'origin/main');
   const r = await check(work, 'pull_request', pullRequest(work));
   assert.equal(r.code, 0, r.out);
@@ -150,7 +149,7 @@ test('Update branch: a merge whose conflict was resolved by hand fails', async (
   commit(work, 'file.txt');
   config(work, 'error');
   cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
-  advanceMain(remote, work, 'file.txt');
+  fetchedAdvance(remote, work, 'file.txt');
   assert.throws(() => sh(work, 'merge', '--no-ff', 'origin/main'));
   writeFileSync(join(work, 'file.txt'), 'resolved by hand\n');
   sh(work, 'add', 'file.txt');
@@ -164,7 +163,7 @@ test('Update branch: a clean merge with extra edits fails', async () => {
   const { remote, work } = feature();
   config(work, 'error');
   cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
-  advanceMain(remote, work, 'upstream.txt');
+  fetchedAdvance(remote, work, 'upstream.txt');
   sh(work, 'merge', '--no-ff', '--no-commit', 'origin/main');
   writeFileSync(join(work, 'sneaky.txt'), 'not reviewed\n');
   sh(work, 'add', 'sneaky.txt');
@@ -211,4 +210,37 @@ test('push to another branch and other events are ignored', async () => {
   const other = { ref: 'refs/heads/dev', before: NULL_SHA, after, repository: { default_branch: 'main' } };
   assert.equal((await check(work, 'push', other)).code, 0);
   assert.equal((await check(work, 'issues', {})).code, 0);
+});
+
+test('a pull request merged into another branch does not cover a push to the default branch', async () => {
+  const pulls = [{ merged_at: '2026-01-01T00:00:00Z', base: { ref: 'feature' } }];
+  const calls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    return { ok: true, json: async () => pulls };
+  };
+  try {
+    const client = createClient({ token: 't', repository: 'o/r' });
+    assert.equal(await client.hasMergedPull('abc', 'main'), false);
+    pulls.push({ merged_at: '2026-01-01T00:00:00Z', base: { ref: 'main' } });
+    assert.equal(await client.hasMergedPull('abc', 'main'), true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('warn: an error while checking becomes a warning and exits 0, error keeps failing', async () => {
+  const { work } = setup();
+  const sha = commit(work, 'x.txt');
+  const payload = { ref: 'refs/heads/main', before: NULL_SHA, after: sha, repository: { default_branch: 'main' } };
+  const broken = { ...fakeGithub(), hasMergedPull: async () => { throw new Error('GITHUB_TOKEN is not set'); } };
+
+  config(work, 'warn');
+  const warn = await check(work, 'push', payload, { github: broken });
+  assert.equal(warn.code, 0);
+  assert.match(warn.out, /^::warning::.*GITHUB_TOKEN is not set/);
+
+  config(work, 'error');
+  await assert.rejects(check(work, 'push', payload, { github: broken }), /GITHUB_TOKEN/);
 });

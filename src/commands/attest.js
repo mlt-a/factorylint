@@ -1,18 +1,18 @@
 import { parseArgs } from 'node:util';
 import { createAttestation, parseSteps, pushAttestation } from '../attestation.js';
-import { hasRemote, revParse } from '../git.js';
+import { REMOTE_OPTION, headSha, repoRoot, resolveRemote, short } from '../git.js';
 
 export const USAGE = `Usage: factorylint attest --by <factory> --steps <a,b> [--remote origin] [--no-push]
 
 Attest HEAD: record that <factory> ran the given steps on this commit, and push the attestation.`;
 
-export function run(argv, cwd) {
+export function run(argv, cwd, { log = console.log } = {}) {
   const { values } = parseArgs({
     args: argv,
     options: {
       by: { type: 'string' },
       steps: { type: 'string' },
-      remote: { type: 'string', default: 'origin' },
+      remote: REMOTE_OPTION,
       'no-push': { type: 'boolean', default: false },
     },
   });
@@ -21,18 +21,19 @@ export function run(argv, cwd) {
     return 2;
   }
   const steps = parseSteps(values.steps);
-  const sha = revParse(cwd, 'HEAD');
-  if (!sha) throw new Error('no commit to attest: HEAD does not exist');
+  const root = repoRoot(cwd);
+  const sha = headSha(root);
 
-  const { ref } = createAttestation(cwd, sha, values.by, steps);
-  console.log(`factorylint: attested ${sha.slice(0, 7)} by ${values.by} (${steps.join(', ')})`);
+  const remote = resolveRemote(root, values.remote);
+  const { ref, steps: attested } = createAttestation(root, sha, values.by, steps, remote);
+  log(`factorylint: attested ${short(sha)} by ${values.by} (${attested.join(', ')})`);
 
   if (values['no-push']) return 0;
-  if (!hasRemote(cwd, values.remote)) {
-    console.log(`factorylint: no remote "${values.remote}", attestation kept local`);
+  if (!remote) {
+    log(`factorylint: no remote "${values.remote}", attestation kept local`);
     return 0;
   }
-  pushAttestation(cwd, values.remote, ref);
-  console.log(`factorylint: pushed ${ref} to ${values.remote}`);
+  pushAttestation(root, remote, ref);
+  log(`factorylint: pushed ${ref} to ${remote}`);
   return 0;
 }

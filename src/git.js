@@ -25,8 +25,23 @@ export function revParse(cwd, ref) {
   return tryGit(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
 }
 
-export function hasRemote(cwd, name) {
-  return git(cwd, ['remote']).split('\n').includes(name);
+export const REMOTE_OPTION = { type: 'string', default: 'origin' };
+
+export function short(sha) {
+  return sha.slice(0, 7);
+}
+
+const lines = (out) => (out === '' ? [] : out.split('\n'));
+
+export function headSha(cwd) {
+  const sha = revParse(cwd, 'HEAD');
+  if (!sha) throw new Error('no commit: HEAD does not exist');
+  return sha;
+}
+
+// `name` when the repository has such a remote, else undefined.
+export function resolveRemote(cwd, name) {
+  return lines(git(cwd, ['remote'])).includes(name) ? name : undefined;
 }
 
 export function committerIdent(cwd) {
@@ -46,29 +61,36 @@ export function push(cwd, remote, refspec) {
 }
 
 // A failed fetch is expected when the remote has no such refs, so it is not an error.
-export function fetch(cwd, remote, refspec) {
-  return tryGit(cwd, ['fetch', '--quiet', remote, refspec]) !== null;
+export function fetch(cwd, remote, refspecs) {
+  return tryGit(cwd, ['fetch', '--quiet', remote, ...refspecs]) !== null;
 }
 
-export function listRefs(cwd, prefix) {
-  const out = git(cwd, ['for-each-ref', '--format=%(refname) %(objecttype)', prefix]);
-  return out === '' ? [] : out.split('\n').map((line) => line.split(' '));
+// Names of the remote's refs matching the patterns, none when the remote cannot be reached.
+export function remoteRefs(cwd, remote, patterns) {
+  const out = tryGit(cwd, ['ls-remote', '--refs', remote, ...patterns]);
+  return lines(out ?? '').map((line) => line.split('\t')[1]);
 }
 
-export function catFile(cwd, ref) {
-  return git(cwd, ['cat-file', '-p', ref]);
+export function hasRef(cwd, ref) {
+  return tryGit(cwd, ['rev-parse', '--verify', '--quiet', ref]) !== null;
 }
 
-export function parents(cwd, sha) {
-  return git(cwd, ['rev-list', '--parents', '-n', '1', sha]).split(' ').slice(1);
+// Refs under `prefix` with their type, and for tags the commit they point at and their message.
+export function listTags(cwd, prefix) {
+  const format = ['', '%(refname)', '%(objecttype)', '%(*objectname)', '%(*objecttype)', '%(contents)'];
+  const fields = git(cwd, ['for-each-ref', `--format=${format.join('%00')}`, prefix]).split('\0').slice(1);
+  const tags = [];
+  for (let i = 0; i < fields.length; i += 5) {
+    const [ref, type, target, targetType, message] = fields.slice(i, i + 5);
+    tags.push({ ref, type, target, targetType, message });
+  }
+  return tags;
 }
 
-export function treeOf(cwd, sha) {
-  return git(cwd, ['rev-parse', `${sha}^{tree}`]);
-}
-
-export function subject(cwd, sha) {
-  return git(cwd, ['log', '-1', '--format=%s', sha]);
+// Parents, subject and tree of a commit, in one process.
+export function commitInfo(cwd, sha) {
+  const [parents, subject, tree] = git(cwd, ['log', '-1', '--format=%P%n%s%n%T', sha]).split('\n');
+  return { parents: parents === '' ? [] : parents.split(' '), subject, tree };
 }
 
 export function isAncestor(cwd, ancestor, descendant) {
@@ -82,6 +104,13 @@ export function mergeTree(cwd, a, b) {
 }
 
 export function revList(cwd, range) {
-  const out = git(cwd, ['rev-list', range]);
-  return out === '' ? [] : out.split('\n');
+  return lines(git(cwd, ['rev-list', range]));
+}
+
+// Every commit the first-parent walk of a pull request can visit: the chain above `base`,
+// then the commit it grows from.
+export function firstParentChain(cwd, base, head) {
+  const chain = lines(tryGit(cwd, ['rev-list', '--first-parent', `${base}..${head}`]) ?? '');
+  const below = revParse(cwd, `${chain.at(-1) ?? head}^`);
+  return [...new Set([head, ...chain, ...(below ? [below] : [])])];
 }

@@ -1,5 +1,14 @@
 const PAGE_SIZE = 100;
 
+function escapeData(text) {
+  return text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+
+// A workflow command that shows `message` as a notice, warning or error on the run.
+export function annotate(level, message) {
+  return `::${level}::${escapeData(message)}`;
+}
+
 export function createClient({ token, repository, apiUrl = 'https://api.github.com' }) {
   async function get(path) {
     if (!token) throw new Error('GITHUB_TOKEN is not set');
@@ -27,9 +36,10 @@ export function createClient({ token, repository, apiUrl = 'https://api.github.c
       }
     },
 
-    async hasMergedPull(sha) {
+    // A pull request merged elsewhere than into the default branch (stacked) does not count.
+    async hasMergedPull(sha, defaultBranch) {
       const pulls = await get(`/commits/${sha}/pulls`);
-      return pulls.some((p) => p.merged_at);
+      return pulls.some((p) => p.merged_at && p.base?.ref === defaultBranch);
     },
   };
 }
