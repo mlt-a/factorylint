@@ -87,7 +87,7 @@ A missing file means the defaults.
 
 ## Check rules
 
-A check decides whether a GitHub event passes. It first fetches the attestation refs of the commits it examines.
+A check decides whether a GitHub event passes. It first fetches the attestation refs of the commits it examines. A fetch that fails (remote unreachable) is an error of the check, not an absence of attestations. A factory attests before it pushes the branch, because the check runs when the branch arrives.
 
 Pull request (ready, not draft):
 
@@ -102,12 +102,13 @@ Push to the default branch:
 
 - Only when the pushed ref is the default branch.
 - Commits examined: `before..after`, or `after` alone when `before` is null or unknown.
-- A commit passes when it is compliant, or when GitHub links it to a pull request that was merged into the default branch.
-- Any other commit fails.
+- A commit is conforming when it is compliant, or when GitHub links it to a pull request that was merged into the default branch.
+- A conforming commit also covers its ancestors among the examined commits.
+- Any other commit, an ancestor of no conforming commit, fails.
 
 Severity:
 
-- `error`: failure exits 1.
+- `error`: failure exits 1, and so does an error of the check itself (including a failed fetch).
 - `warn`: failure is annotated and exits 0. An error of the check itself is also annotated and exits 0.
 
 Pull requests from forks are not covered: the attestation is pushed to the fork.
@@ -139,7 +140,7 @@ git for-each-ref "refs/factorylint/${sha}/"
 git cat-file -p "refs/factorylint/${sha}/my-factory"
 ```
 
-The `fetch` fails when the remote has no attestation for this commit. That means none.
+The `fetch` exits 0 when the remote has no attestation for this commit: the refspec is a glob. A non-zero exit means the remote could not be reached, not that there is no attestation.
 
 Test the clean-merge rule for a merge commit `m`:
 

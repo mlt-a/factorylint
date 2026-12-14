@@ -71,6 +71,7 @@ test('ready PR: attested passes, not attested fails in error and only warns in w
   assert.match(bad.out, /^::error::/);
   assert.match(bad.out, /not attested/);
   assert.match(bad.out, /factorylint:skip/);
+  assert.match(bad.out, /then re-run this check/);
 
   config(work, 'warn');
   const warn = await check(work, 'pull_request', pullRequest(work));
@@ -243,4 +244,38 @@ test('warn: an error while checking becomes a warning and exits 0, error keeps f
 
   config(work, 'error');
   await assert.rejects(check(work, 'push', payload, { github: broken }), /GITHUB_TOKEN/);
+});
+
+test('push: a conforming tip covers the unattested commits below it, not the ones above', async () => {
+  const { work } = setup();
+  config(work, 'error');
+  const before = sh(work, 'rev-parse', 'HEAD');
+  commit(work, 'below.txt');
+  const tip = commit(work, 'tip.txt');
+  cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
+  const above = commit(work, 'above.txt');
+  const payload = (after) => ({ ref: 'refs/heads/main', before, after, repository: { default_branch: 'main' } });
+
+  assert.equal((await check(work, 'push', payload(tip))).code, 0);
+
+  const r = await check(work, 'push', payload(above));
+  assert.equal(r.code, 1);
+  assert.match(r.out, /above\.txt/);
+  assert.doesNotMatch(r.out, /below\.txt|tip\.txt/);
+
+  const merged = await check(work, 'push', payload(above), { github: fakeGithub({ merged: [above] }) });
+  assert.equal(merged.code, 0, merged.out);
+});
+
+test('an unreachable remote is an error of the check, not an absence of attestations', async () => {
+  const { work } = feature();
+  sh(work, 'remote', 'set-url', 'origin', join(fixtureDir(), 'missing'));
+
+  config(work, 'warn');
+  const warn = await check(work, 'pull_request', pullRequest(work));
+  assert.equal(warn.code, 0);
+  assert.match(warn.out, /^::warning::factorylint: the check could not run/);
+
+  config(work, 'error');
+  await assert.rejects(check(work, 'pull_request', pullRequest(work)));
 });

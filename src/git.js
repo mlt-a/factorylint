@@ -60,15 +60,14 @@ export function push(cwd, remote, refspec) {
   git(cwd, ['push', remote, refspec]);
 }
 
-// A failed fetch is expected when the remote has no such refs, so it is not an error.
+// Throws when the remote cannot be reached. A glob refspec matching nothing is not a failure.
 export function fetch(cwd, remote, refspecs) {
-  return tryGit(cwd, ['fetch', '--quiet', remote, ...refspecs]) !== null;
+  git(cwd, ['fetch', '--quiet', remote, ...refspecs]);
 }
 
-// Names of the remote's refs matching the patterns, none when the remote cannot be reached.
+// Names of the remote's refs matching the patterns. Throws when the remote cannot be reached.
 export function remoteRefs(cwd, remote, patterns) {
-  const out = tryGit(cwd, ['ls-remote', '--refs', remote, ...patterns]);
-  return lines(out ?? '').map((line) => line.split('\t')[1]);
+  return lines(git(cwd, ['ls-remote', '--refs', remote, ...patterns])).map((line) => line.split('\t')[1]);
 }
 
 export function hasRef(cwd, ref) {
@@ -105,6 +104,11 @@ export function mergeTree(cwd, a, b) {
 
 export function revList(cwd, range) {
   return lines(git(cwd, ['rev-list', range]));
+}
+
+// Commits reachable from any of `tips` and not from `exclude`.
+export function reachableFrom(cwd, tips, exclude) {
+  return lines(git(cwd, ['rev-list', '--stdin'], `${tips.join('\n')}\n^${exclude}\n`));
 }
 
 // Every commit the first-parent walk of a pull request can visit: the chain above `base`,

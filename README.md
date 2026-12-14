@@ -39,13 +39,13 @@ Commit these files. From then on, attestations are the only missing piece.
 
 ## Attest from your factory
 
-Add one line at the end of your factory, after its steps are green and after the last commit:
+Add one line at the end of your factory, after its steps are green and after the last commit, and before you push the branch:
 
 ```sh
 npx factorylint attest --by my-factory --steps review,verify
 ```
 
-It attests HEAD and pushes the attestation to `origin`. Options:
+It attests HEAD and pushes the attestation to `origin`. Attest before pushing the branch: the check runs as soon as the branch arrives. Options:
 
 - `--by <factory>`: factory name, lowercase letters, digits and dashes.
 - `--steps <a,b>`: steps the factory ran on this commit.
@@ -75,7 +75,7 @@ npx factorylint status
 
 It prints one short message and exits 0 when HEAD is compliant, 1 when not. `--json` prints the same facts as JSON. `--remote <name>` picks the remote to read attestations from.
 
-`status` fetches the remote's attestations without overwriting a newer local one. If `<remote>/HEAD` exists, it also accepts a commit that only adds clean merges of the base branch to an attested commit (see Update branch below).
+`status` fetches the remote's attestations without overwriting a newer local one. If the remote cannot be reached, it says so in one line and uses the local attestations. If `<remote>/HEAD` exists, it also accepts a commit that only adds clean merges of the base branch to an attested commit (see Update branch below).
 
 ## Configure
 
@@ -139,13 +139,13 @@ jobs:
 
 ### Pushes to the default branch
 
-Each new commit must be attested, or come from a pull request merged into the default branch. A commit that is neither is listed in the failure.
+Each new commit must be attested, or come from a pull request merged into the default branch. A conforming commit also covers its ancestors in the push: a merge commit or a squash commit vouches for the commits of its pull request. Only the commits that are an ancestor of no conforming commit of the push are listed in the failure.
 
 ### Failure
 
-The message says what is missing and gives two ways out: run the team's factory and push again, or ask a maintainer for the bypass label. With `severity: error` the check fails and the job exits 1. With `warn` it writes a warning and passes.
+The message says what is missing and gives two ways out: run the team's factory, then re-run this check, or ask a maintainer for the bypass label. With `severity: error` the check fails and the job exits 1. With `warn` it writes a warning and passes.
 
-In `warn`, an error of the check itself (GitHub API down, no token, unreadable event) also becomes a warning and passes. In `error`, it fails the job.
+In `warn`, an error of the check itself (GitHub API down, no token, unreadable event, attestations that cannot be fetched from the remote) also becomes a warning and passes. In `error`, it fails the job.
 
 ## FAQ
 

@@ -25,7 +25,8 @@ export function run(argv, cwd, { log = console.log } = {}) {
   const sha = headSha(root);
 
   const remote = resolveRemote(root, values.remote);
-  const { ref, steps: attested } = createAttestation(root, sha, values.by, steps, remote);
+  // --no-push works offline: the union then covers local attestations only.
+  const { ref, steps: attested } = createAttestation(root, sha, values.by, steps, values['no-push'] ? undefined : remote);
   log(`factorylint: attested ${short(sha)} by ${values.by} (${attested.join(', ')})`);
 
   if (values['no-push']) return 0;

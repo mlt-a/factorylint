@@ -186,3 +186,16 @@ test('an attestation does not cover a commit added afterwards', () => {
   commit(work);
   assert.equal(cli(work, 'status').code, 1);
 });
+
+test('an unreachable remote makes fetchAttestations throw and status say so', () => {
+  const { work } = setup();
+  const sha = sh(work, 'rev-parse', 'HEAD');
+  cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
+  sh(work, 'remote', 'set-url', 'origin', join(work, 'missing'));
+  assert.throws(() => fetchAttestations(work, 'origin', [sha]));
+  assert.throws(() => fetchAttestations(work, 'origin', [sha], { keepLocal: true }));
+
+  const r = cli(work, 'status');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /could not reach origin, using local attestations only/);
+});

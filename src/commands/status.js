@@ -24,7 +24,11 @@ export function run(argv, cwd, { log = console.log } = {}) {
   // The base is the remote's default branch, when known: it lets Update branch merges pass.
   const base = remote && revParse(root, `${remote}/HEAD`);
   const baseRef = base ? `${remote}/HEAD` : null;
-  fetchAttestations(root, remote, baseRef ? firstParentChain(root, baseRef, sha) : [sha], { keepLocal: true });
+  try {
+    fetchAttestations(root, remote, baseRef ? firstParentChain(root, baseRef, sha) : [sha], { keepLocal: true });
+  } catch {
+    if (!values.json) log(`factorylint: could not reach ${remote}, using local attestations only.`);
+  }
   const result = evaluate(root, sha, config);
   const { attestations, steps, missing, attested } = result;
   const viaBaseMerge = !result.compliant && baseRef !== null && chainProblems(root, sha, baseRef, config).length === 0;

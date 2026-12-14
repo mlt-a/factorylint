@@ -84,8 +84,8 @@ function parseTag(tag, sha) {
 // Refspecs per `git fetch`: a long list overflows the argument size limit (E2BIG).
 const FETCH_BATCH = 200;
 
-// Fetches the attestations of several commits, FETCH_BATCH commits per git call. A failed fetch
-// means the remote has none. The remote's refs replace the local ones, except with `keepLocal`:
+// Fetches the attestations of several commits, FETCH_BATCH commits per git call. Throws when the
+// remote cannot be reached. The remote's refs replace the local ones, except with `keepLocal`:
 // git would overwrite a newer local attestation even without `+`, so only absent refs are fetched.
 export function fetchAttestations(cwd, remote, shas, { keepLocal = false } = {}) {
   if (!remote) return;

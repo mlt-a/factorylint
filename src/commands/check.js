@@ -41,13 +41,19 @@ async function pushProblems({ cwd, payload, config, remote, client }) {
   const hasBefore = before && !NULL_SHA.test(before) && git.revParse(cwd, before);
   const commits = hasBefore ? git.revList(cwd, `${before}..${after}`) : [after];
   fetchAttestations(cwd, remote, commits);
-  const failing = commits
-    .map((sha) => ({ sha, result: evaluate(cwd, sha, config) }))
-    .filter(({ result }) => !result.compliant);
+  const results = commits.map((sha) => ({ sha, result: evaluate(cwd, sha, config) }));
+  const failing = results.filter(({ result }) => !result.compliant);
   const merged = await Promise.all(failing.map(({ sha }) => client.hasMergedPull(sha, payload.repository?.default_branch)));
+  // A conforming commit covers its ancestors in the push: a merge or a squash commit vouches for
+  // the commits of its pull request.
+  const conforming = [
+    ...results.filter(({ result }) => result.compliant).map(({ sha }) => sha),
+    ...failing.filter((_, i) => merged[i]).map(({ sha }) => sha),
+  ];
+  const covered = new Set(hasBefore && conforming.length > 0 ? git.reachableFrom(cwd, conforming, before) : []);
   return {
     problems: failing
-      .filter((_, i) => !merged[i])
+      .filter(({ sha }, i) => !merged[i] && !covered.has(sha))
       .map(({ sha, result }) => {
         const { subject } = git.commitInfo(cwd, sha);
         return `${describe(sha, subject)} ${problem(result)} and does not come from a merged pull request`;
@@ -61,7 +67,7 @@ const EVENTS = {
     subject: "This pull request has not been through your team's AI factory.",
     heading: 'Two ways out:',
     exits: (config) => [
-      `1. Run your team's AI factory on this branch, then push again. Your AI agent can do it: \`npx factorylint status\` tells it what is missing.`,
+      `1. Run your team's AI factory on this branch, then re-run this check. Your AI agent can do it: \`npx factorylint status\` tells it what is missing.`,
       `2. If skipping the factory is intended, ask a maintainer to add the "${config.bypassLabel}" label to this pull request.`,
     ],
   },
