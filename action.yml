@@ -1,0 +1,13 @@
+name: factorylint
+description: Check that the commits of a pull request or a push went through your team's AI factory.
+author: mlt-a
+runs:
+  using: composite
+  steps:
+    - run: node "$GITHUB_ACTION_PATH/bin/factorylint.js" check
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+branding:
+  icon: check-circle
+  color: gray-dark

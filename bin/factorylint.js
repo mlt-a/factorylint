@@ -5,6 +5,7 @@ const COMMANDS = {
   init: () => import('../src/commands/init.js'),
   attest: () => import('../src/commands/attest.js'),
   status: () => import('../src/commands/status.js'),
+  check: () => import('../src/commands/check.js'),
 };
 
 const HELP = `factorylint: ESLint for your AI factory
@@ -17,6 +18,9 @@ Commands:
                  Attest HEAD and push the attestation.
   status [--json] [--remote origin]
                  Tell whether HEAD is attested. Exit 0 if so, 1 if not.
+  check [--remote origin]
+                 Run in GitHub Actions: fail a ready PR or a push to the default
+                 branch whose HEAD is not attested.
 
 Options:
   -h, --help     Show this help
@@ -45,7 +49,7 @@ try {
     console.log(mod.USAGE);
     process.exit(0);
   }
-  process.exitCode = mod.run(rest, process.cwd());
+  process.exitCode = await mod.run(rest, process.cwd());
 } catch (e) {
   console.error(`factorylint: ${e.message}`);
   process.exitCode = 2;

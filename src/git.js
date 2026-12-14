@@ -58,3 +58,30 @@ export function listRefs(cwd, prefix) {
 export function catFile(cwd, ref) {
   return git(cwd, ['cat-file', '-p', ref]);
 }
+
+export function parents(cwd, sha) {
+  return git(cwd, ['rev-list', '--parents', '-n', '1', sha]).split(' ').slice(1);
+}
+
+export function treeOf(cwd, sha) {
+  return git(cwd, ['rev-parse', `${sha}^{tree}`]);
+}
+
+export function subject(cwd, sha) {
+  return git(cwd, ['log', '-1', '--format=%s', sha]);
+}
+
+export function isAncestor(cwd, ancestor, descendant) {
+  return tryGit(cwd, ['merge-base', '--is-ancestor', ancestor, descendant]) !== null;
+}
+
+// Tree of a conflict-free merge of two commits, or null when the merge has conflicts.
+export function mergeTree(cwd, a, b) {
+  const out = tryGit(cwd, ['merge-tree', '--write-tree', a, b]);
+  return out === null ? null : out.split('\n')[0];
+}
+
+export function revList(cwd, range) {
+  const out = git(cwd, ['rev-list', range]);
+  return out === '' ? [] : out.split('\n');
+}
