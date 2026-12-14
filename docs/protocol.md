@@ -1,0 +1,149 @@
+# factorylint protocol v1
+
+An attestation says that a named factory ran some steps on a commit. It is a git object plus a ref. Nothing else is needed to write or read one.
+
+The attestation is declarative. It is not signed and not proof of quality.
+
+## Attestation object
+
+An annotated tag object, created by `git mktag`, never stored under `refs/tags`.
+
+- `object`: the full SHA of the attested commit.
+- `type`: `commit`.
+- `tag`: `factorylint/<factory>`.
+- `tagger`: the git identity of whoever attests, as printed by `git var GIT_COMMITTER_IDENT`.
+- Message: one JSON object.
+
+```
+object 3f2a...e91
+type commit
+tag factorylint/my-factory
+tagger Jane Doe <jane@example.com> 1797254295 +0100
+
+{"protocol":1,"tool":"factorylint@0.1.0","factory":"my-factory","steps":["review","verify"]}
+```
+
+JSON fields:
+
+- `protocol`: the number `1`.
+- `tool`: free text naming the writer, such as `factorylint@0.1.0`.
+- `factory`: the factory name. Informative: readers take the name from the ref.
+- `steps`: array of step names.
+
+The tag references the commit. Pushing the ref therefore sends the commit too, so the attestation can reach the remote before the branch does.
+
+## Ref
+
+```
+refs/factorylint/<sha>/<factory>
+```
+
+- `<sha>`: the full SHA of the attested commit.
+- `<factory>`: matches `^[a-z0-9][a-z0-9-]*$`.
+- One ref per factory and per commit. Several factories can attest one commit.
+- Re-attesting the same factory replaces its ref. A writer should keep the steps already there: read the current attestation, take the union of steps, write the new one.
+- The ref is pushed with force, for that ref only.
+
+## Vocabulary
+
+Steps:
+
+- Standard: `review`, `simplify`, `verify`, `test`.
+- Free: `<factory>:<step>`, matching `^[a-z0-9-]+:[a-z0-9-]+$`, for example `atelier:grill`.
+- Anything else is invalid.
+
+Meaning of the standard steps:
+
+- `review`: code review, by an AI or a human.
+- `simplify`: a simplification pass.
+- `verify`: lint, typecheck and tests are green.
+- `test`: a functional or UI test.
+
+## Reading
+
+An attestation of commit `<sha>` is valid when all of this holds:
+
+- The ref is `refs/factorylint/<sha>/<factory>` with a valid factory name.
+- The ref points to a tag object, whose target is `<sha>` and of type `commit`.
+- The tag message is JSON, with `protocol` equal to `1` and `steps` an array of valid steps.
+
+Anything else is ignored.
+
+For a commit:
+
+- It is attested when at least one valid attestation exists.
+- Its covered steps are the union of the `steps` of all its valid attestations.
+- It is compliant when it is attested and every step of the configuration's `require` is covered.
+
+## Configuration
+
+`.factorylint.json` at the repository root. Schema: `schema/factorylint.schema.json`.
+
+- `severity`: `warn` (default) or `error`.
+- `require`: array of steps, default `["review"]`.
+- `bypassLabel`: default `factorylint:skip`.
+
+A missing file means the defaults.
+
+## Check rules
+
+A check decides whether a GitHub event passes. It first fetches the attestation refs of the commits it examines.
+
+Pull request (ready, not draft):
+
+1. Draft: skipped.
+2. `bypassLabel` among the labels: pass, with a notice naming who added the label last.
+3. Start at the head commit of the pull request. For the current commit:
+   - compliant: pass;
+   - not compliant, not an ancestor of the base branch, with exactly two parents, the second one an ancestor of the base branch, and its tree equal to the tree of `git merge-tree --write-tree <parent1> <parent2>`: this is a clean merge of the base. Continue with the first parent;
+   - anything else: fail, naming the commit.
+
+Push to the default branch:
+
+- Only when the pushed ref is the default branch.
+- Commits examined: `before..after`, or `after` alone when `before` is null or unknown.
+- A commit passes when it is compliant, or when GitHub links it to a pull request that was merged into the default branch.
+- Any other commit fails.
+
+Severity:
+
+- `error`: failure exits 1.
+- `warn`: failure is annotated and exits 0. An error of the check itself is also annotated and exits 0.
+
+Pull requests from forks are not covered: the attestation is pushed to the fork.
+
+## Raw git
+
+Write an attestation. This is what `factorylint attest` does, except for merging earlier steps.
+
+```sh
+sha=$(git rev-parse HEAD)
+factory=my-factory
+
+tag=$(printf 'object %s\ntype commit\ntag factorylint/%s\ntagger %s\n\n%s\n' \
+  "$sha" "$factory" "$(git var GIT_COMMITTER_IDENT)" \
+  '{"protocol":1,"tool":"manual","factory":"my-factory","steps":["review","verify"]}' \
+  | git mktag)
+
+git update-ref "refs/factorylint/${sha}/${factory}" "$tag"
+git push origin "+refs/factorylint/${sha}/${factory}:refs/factorylint/${sha}/${factory}"
+```
+
+Read the attestations of a commit:
+
+```sh
+sha=$(git rev-parse HEAD)
+
+git fetch origin "+refs/factorylint/${sha}/*:refs/factorylint/${sha}/*"
+git for-each-ref "refs/factorylint/${sha}/"
+git cat-file -p "refs/factorylint/${sha}/my-factory"
+```
+
+The `fetch` fails when the remote has no attestation for this commit. That means none.
+
+Test the clean-merge rule for a merge commit `m`:
+
+```sh
+git merge-tree --write-tree "${m}^1" "${m}^2"   # first line: the tree of a clean merge
+git rev-parse "${m}^{tree}"                     # same value if nothing else changed
+```
