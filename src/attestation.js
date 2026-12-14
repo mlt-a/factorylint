@@ -37,14 +37,15 @@ export function parseSteps(text) {
   return steps;
 }
 
-export function tagContent(sha, factory, steps, tagger) {
-  const message = JSON.stringify({
+// The attestation is a commit, not an annotated tag: GitHub refuses annotated tags outside
+// refs/tags, and refs/tags would be followed on fetch and listed by `git tag`.
+export function attestationMessage(factory, steps) {
+  return JSON.stringify({
     protocol: PROTOCOL,
     tool: `factorylint@${version}`,
     factory,
     steps,
   });
-  return `object ${sha}\ntype commit\ntag factorylint/${factory}\ntagger ${tagger}\n\n${message}\n`;
 }
 
 // Writes the attestation object and its local ref. The factory's steps already attested on this
@@ -62,10 +63,10 @@ export function createAttestation(cwd, sha, factory, steps, remote) {
     if (!(e instanceof git.RemoteUnreachable)) throw e;
   }
   const united = [...new Set([...local, ...stepsOf(), ...steps])];
-  const tag = git.mktag(cwd, tagContent(sha, factory, united, git.committerIdent(cwd)));
+  const object = git.commitOnEmptyTree(cwd, sha, attestationMessage(factory, united));
   const ref = refName(sha, factory);
-  git.updateRef(cwd, ref, tag);
-  return { ref, tag, steps: united };
+  git.updateRef(cwd, ref, object);
+  return { ref, object, steps: united };
 }
 
 // The ref is force-pushed: re-attesting replaces this factory's ref only.
@@ -73,15 +74,15 @@ export function pushAttestation(cwd, remote, ref) {
   git.push(cwd, remote, `+${ref}:${ref}`);
 }
 
-function parseTag(tag, sha) {
-  if (tag.type !== 'tag' || tag.target !== sha || tag.targetType !== 'commit') return null;
+function parseAttestation(object, sha, factory) {
+  if (object.type !== 'commit' || object.parents.length !== 1 || object.parents[0] !== sha) return null;
   let body;
   try {
-    body = JSON.parse(tag.message);
+    body = JSON.parse(object.message);
   } catch {
     return null;
   }
-  if (body?.protocol !== PROTOCOL || !Array.isArray(body.steps) || !body.steps.every(isValidStep)) {
+  if (body?.protocol !== PROTOCOL || body.factory !== factory || !Array.isArray(body.steps) || !body.steps.every(isValidStep)) {
     return null;
   }
   return { steps: body.steps, tool: body.tool };
@@ -113,13 +114,13 @@ function readAttestationsOf(cwd, shas) {
   const found = new Map(shas.map((sha) => [sha, []]));
   // One commit: list its own refs only, not every attestation the clone ever collected.
   const scope = shas.length === 1 ? refPrefix(shas[0]) : ROOT;
-  for (const tag of git.listTags(cwd, scope)) {
-    const rest = tag.ref.slice(ROOT.length);
+  for (const object of git.listRefs(cwd, scope)) {
+    const rest = object.ref.slice(ROOT.length);
     const slash = rest.indexOf('/');
     const sha = rest.slice(0, slash);
     const factory = rest.slice(slash + 1);
-    const parsed = found.has(sha) && isValidFactory(factory) && parseTag(tag, sha);
-    if (parsed) found.get(sha).push({ factory, ref: tag.ref, ...parsed });
+    const parsed = found.has(sha) && isValidFactory(factory) && parseAttestation(object, sha, factory);
+    if (parsed) found.get(sha).push({ factory, ref: object.ref, ...parsed });
   }
   return found;
 }

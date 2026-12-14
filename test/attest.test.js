@@ -3,28 +3,43 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coveredSteps, fetchAttestations, readAttestations } from '../src/attestation.js';
+import { git } from '../src/git.js';
 import { advanceMain, binCli, breakRemote, cli, clone, commit, setup, sh } from './helpers.js';
 
-test('attest writes an annotated tag on HEAD with the protocol JSON', () => {
+test('attest writes a commit on an empty tree, child of HEAD, with the protocol JSON', () => {
   const { work } = setup();
   const sha = sh(work, 'rev-parse', 'HEAD');
   const r = binCli(work, 'attest', '--by', 'atelier', '--steps', 'review,atelier:grill');
   assert.equal(r.code, 0, r.err);
 
   const ref = `refs/factorylint/${sha}/atelier`;
-  assert.equal(sh(work, 'cat-file', '-t', ref), 'tag');
-  assert.equal(sh(work, 'rev-parse', `${ref}^{}`), sha);
+  assert.equal(sh(work, 'cat-file', '-t', ref), 'commit');
+  assert.equal(sh(work, 'rev-parse', `${ref}^@`), sha);
+  assert.equal(sh(work, 'ls-tree', ref), '');
   assert.equal(sh(work, 'tag', '--list'), '');
+  assert.equal(sh(work, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', ref), 'Test User <test@example.com>|Test User <test@example.com>');
 
-  const raw = sh(work, 'cat-file', 'tag', ref);
-  const [headers, message] = raw.split('\n\n');
-  assert.match(headers, new RegExp(`^object ${sha}\ntype commit\ntag factorylint/atelier\ntagger Test User <test@example.com> \\d+ [+-]\\d{4}$`));
-  const body = JSON.parse(message);
+  const body = JSON.parse(sh(work, 'log', '-1', '--format=%B', ref));
   assert.deepEqual(
     { ...body, tool: undefined },
     { protocol: 1, tool: undefined, factory: 'atelier', steps: ['review', 'atelier:grill'] },
   );
   assert.match(body.tool, /^factorylint@\d+\.\d+\.\d+/);
+});
+
+test('a ref whose commit is not a child of the path SHA is ignored', () => {
+  const { work } = setup();
+  const sha = sh(work, 'rev-parse', 'HEAD');
+  const other = commit(work);
+  const message = JSON.stringify({ protocol: 1, tool: 'manual', factory: 'atelier', steps: ['review'] });
+  const emptyTree = git(work, ['mktree'], '');
+  const forged = sh(work, 'commit-tree', emptyTree, '-p', other, '-m', message);
+  sh(work, 'update-ref', `refs/factorylint/${sha}/atelier`, forged);
+  assert.deepEqual(readAttestations(work, sha), []);
+
+  const genuine = sh(work, 'commit-tree', emptyTree, '-p', sha, '-m', message);
+  sh(work, 'update-ref', `refs/factorylint/${sha}/atelier`, genuine);
+  assert.deepEqual(readAttestations(work, sha).map((a) => a.factory), ['atelier']);
 });
 
 test('an attestation pushed from one clone is read from another', () => {

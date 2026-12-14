@@ -46,12 +46,11 @@ export function resolveRemote(cwd, name) {
   return lines(git(cwd, ['remote'])).includes(name) ? name : undefined;
 }
 
-export function committerIdent(cwd) {
-  return git(cwd, ['var', 'GIT_COMMITTER_IDENT']);
-}
-
-export function mktag(cwd, content) {
-  return git(cwd, ['mktag'], content);
+// A commit with an empty tree, whose only parent is `parent`. Author and committer are the
+// current git identity.
+export function commitOnEmptyTree(cwd, parent, message) {
+  const emptyTree = git(cwd, ['mktree'], '');
+  return git(cwd, ['commit-tree', emptyTree, '-p', parent, '-m', message]);
 }
 
 export function updateRef(cwd, ref, sha) {
@@ -91,16 +90,16 @@ export function refNames(cwd, prefix) {
   return lines(git(cwd, ['for-each-ref', '--format=%(refname)', prefix]));
 }
 
-// Refs under `prefix` with their type, and for tags the commit they point at and their message.
-export function listTags(cwd, prefix) {
-  const format = ['', '%(refname)', '%(objecttype)', '%(*objectname)', '%(*objecttype)', '%(contents)'];
+// Refs under `prefix` with their object type, and for commits their parents and message.
+export function listRefs(cwd, prefix) {
+  const format = ['', '%(refname)', '%(objecttype)', '%(parent)', '%(contents)'];
   const fields = git(cwd, ['for-each-ref', `--format=${format.join('%00')}`, prefix]).split('\0').slice(1);
-  const tags = [];
-  for (let i = 0; i < fields.length; i += 5) {
-    const [ref, type, target, targetType, message] = fields.slice(i, i + 5);
-    tags.push({ ref, type, target, targetType, message });
+  const refs = [];
+  for (let i = 0; i < fields.length; i += 4) {
+    const [ref, type, parent, message] = fields.slice(i, i + 4);
+    refs.push({ ref, type, parents: parent === '' ? [] : parent.split(' '), message });
   }
-  return tags;
+  return refs;
 }
 
 // Parents, subject and tree of a commit, in one process.

@@ -6,19 +6,18 @@ The attestation is declarative. It is not signed and not proof of quality.
 
 ## Attestation object
 
-An annotated tag object, created by `git mktag`, never stored under `refs/tags`.
+A commit, created by `git commit-tree`.
 
-- `object`: the full SHA of the attested commit.
-- `type`: `commit`.
-- `tag`: `factorylint/<factory>`.
-- `tagger`: the git identity of whoever attests, as printed by `git var GIT_COMMITTER_IDENT`.
+- Tree: the empty tree.
+- Parent: exactly one, the full SHA of the attested commit.
+- Author and committer: the git identity of whoever attests.
 - Message: one JSON object.
 
 ```
-object 3f2a...e91
-type commit
-tag factorylint/my-factory
-tagger Jane Doe <jane@example.com> 1797254295 +0100
+tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+parent 3f2a...e91
+author Jane Doe <jane@example.com> 1797254295 +0100
+committer Jane Doe <jane@example.com> 1797254295 +0100
 
 {"protocol":1,"tool":"factorylint@0.1.0","factory":"my-factory","steps":["review","verify"]}
 ```
@@ -27,10 +26,12 @@ JSON fields:
 
 - `protocol`: the number `1`.
 - `tool`: free text naming the writer, such as `factorylint@0.1.0`.
-- `factory`: the factory name. Informative: readers take the name from the ref.
+- `factory`: the factory name, equal to the name in the ref.
 - `steps`: array of step names.
 
-The tag references the commit. Pushing the ref therefore sends the commit too, so the attestation can reach the remote before the branch does.
+It is a commit and not an annotated tag because GitHub rejects an annotated tag under any ref outside `refs/tags`. A tag under `refs/tags` would be followed on fetch and listed by `git tag`.
+
+The commit has the attested commit as its parent. Pushing the ref therefore sends the commit too, so the attestation can reach the remote before the branch does.
 
 ## Ref
 
@@ -64,8 +65,8 @@ Meaning of the standard steps:
 An attestation of commit `<sha>` is valid when all of this holds:
 
 - The ref is `refs/factorylint/<sha>/<factory>` with a valid factory name.
-- The ref points to a tag object, whose target is `<sha>` and of type `commit`.
-- The tag message is JSON, with `protocol` equal to `1` and `steps` an array of valid steps.
+- The ref points to a commit with exactly one parent, which is `<sha>`.
+- The commit message is JSON, with `protocol` equal to `1`, `factory` equal to the factory of the ref and `steps` an array of valid steps.
 
 Anything else is ignored.
 
@@ -127,12 +128,10 @@ Write an attestation. This is what `factorylint attest` does, except for merging
 sha=$(git rev-parse HEAD)
 factory=my-factory
 
-tag=$(printf 'object %s\ntype commit\ntag factorylint/%s\ntagger %s\n\n%s\n' \
-  "$sha" "$factory" "$(git var GIT_COMMITTER_IDENT)" \
-  '{"protocol":1,"tool":"manual","factory":"my-factory","steps":["review","verify"]}' \
-  | git mktag)
+attestation=$(git commit-tree "$(git mktree </dev/null)" -p "$sha" \
+  -m '{"protocol":1,"tool":"manual","factory":"my-factory","steps":["review","verify"]}')
 
-git update-ref "refs/factorylint/${sha}/${factory}" "$tag"
+git update-ref "refs/factorylint/${sha}/${factory}" "$attestation"
 git push origin "+refs/factorylint/${sha}/${factory}:refs/factorylint/${sha}/${factory}"
 ```
 
@@ -143,7 +142,7 @@ sha=$(git rev-parse HEAD)
 
 git fetch origin "+refs/factorylint/${sha}/*:refs/factorylint/${sha}/*"
 git for-each-ref "refs/factorylint/${sha}/"
-git cat-file -p "refs/factorylint/${sha}/my-factory"
+git log -1 --format=%B "refs/factorylint/${sha}/my-factory"
 ```
 
 The `fetch` exits 0 when the remote has no attestation for this commit: the refspec is a glob. A non-zero exit means the fetch failed, not that there is no attestation.

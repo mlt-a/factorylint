@@ -137,7 +137,7 @@ The GitHub button that merges the base branch into your pull request branch. The
 Only the default branch is checked. Commits that GitHub made when merging a pull request are accepted. A direct push is accepted if the commit is attested. See [Push to the default branch](docs/protocol.md#push-to-the-default-branch).
 
 **Does the attestation live in my branches?**
-No. It is a ref under `refs/factorylint/<sha>/<factory>`, outside `refs/heads` and `refs/tags`. It does not show in the branch list or in the tag list.
+No. It is a ref under `refs/factorylint/<sha>/<factory>`, outside `refs/heads` and `refs/tags`. It points to a small commit with an empty tree, whose parent is the attested commit and whose message holds the JSON. It does not show in the branch list or in the tag list.
 
 **Can I use it without GitHub Actions?**
 `attest` and `status` only use git. `check` needs the GitHub event and API.
