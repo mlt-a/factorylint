@@ -1,0 +1,22 @@
+name: factorylint
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+  push:
+    branches: [__DEFAULT_BRANCH__]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  factorylint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: mlt-a/factorylint@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

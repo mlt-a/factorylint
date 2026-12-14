@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 
 const COMMANDS = {
+  init: () => import('../src/commands/init.js'),
   attest: () => import('../src/commands/attest.js'),
   status: () => import('../src/commands/status.js'),
 };
@@ -11,6 +12,7 @@ const HELP = `factorylint: ESLint for your AI factory
 Usage: factorylint <command> [options]
 
 Commands:
+  init           Write the config, the GitHub workflow and the AGENTS.md section.
   attest --by <factory> --steps <a,b> [--remote origin] [--no-push]
                  Attest HEAD and push the attestation.
   status [--json] [--remote origin]
