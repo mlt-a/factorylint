@@ -1,0 +1,28 @@
+{
+  "name": "factorylint",
+  "version": "0.1.0",
+  "description": "ESLint for your AI factory: attest that a factory ran on a commit, and check it in CI.",
+  "type": "module",
+  "bin": {
+    "factorylint": "bin/factorylint.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "schema",
+    "templates",
+    "action.yml"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "author": "mlt-a <mlt-a.dev@proton.me>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mlt-a/factorylint.git"
+  }
+}

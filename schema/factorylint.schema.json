@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/mlt-a/factorylint/main/schema/factorylint.schema.json",
+  "title": "factorylint config",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "severity": {
+      "enum": ["warn", "error"],
+      "default": "warn",
+      "description": "warn annotates and passes, error fails the check."
+    },
+    "require": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^(review|simplify|verify|test|[a-z0-9-]+:[a-z0-9-]+)$"
+      },
+      "uniqueItems": true,
+      "default": ["review"],
+      "description": "Steps that attestations must cover together."
+    },
+    "bypassLabel": {
+      "type": "string",
+      "minLength": 1,
+      "default": "factorylint:skip",
+      "description": "Pull request label that bypasses the check, with a trace."
+    }
+  }
+}
