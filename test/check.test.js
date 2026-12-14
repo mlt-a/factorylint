@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../src/commands/check.js';
 import { createClient } from '../src/github.js';
-import { advanceMain, cli, commit, setup, sh } from './helpers.js';
+import { advanceMain, breakRemote, cli, commit, setup, sh } from './helpers.js';
 
 const NULL_SHA = '0'.repeat(40);
 
@@ -269,7 +269,7 @@ test('push: a conforming tip covers the unattested commits below it, not the one
 
 test('an unreachable remote is an error of the check, not an absence of attestations', async () => {
   const { work } = feature();
-  sh(work, 'remote', 'set-url', 'origin', join(fixtureDir(), 'missing'));
+  breakRemote(work);
 
   config(work, 'warn');
   const warn = await check(work, 'pull_request', pullRequest(work));
@@ -278,4 +278,38 @@ test('an unreachable remote is an error of the check, not an absence of attestat
 
   config(work, 'error');
   await assert.rejects(check(work, 'pull_request', pullRequest(work)));
+});
+
+test('push: merged-pull lookups go newest first, 8 at a time, and skip commits a merge covers', async () => {
+  const { work } = setup();
+  config(work, 'error');
+  const before = sh(work, 'rev-parse', 'HEAD');
+  const commits = Array.from({ length: 20 }, (_, i) => commit(work, `c${i}.txt`));
+  const tip = commits.at(-1);
+  const payload = { ref: 'refs/heads/main', before, after: tip, repository: { default_branch: 'main' } };
+
+  const lookups = (merged) => {
+    const stats = { calls: [], inFlight: 0, peak: 0 };
+    const github = {
+      hasMergedPull: async (sha) => {
+        stats.calls.push(sha);
+        stats.peak = Math.max(stats.peak, ++stats.inFlight);
+        await new Promise((resolve) => setImmediate(resolve));
+        stats.inFlight--;
+        return merged.includes(sha);
+      },
+    };
+    return { stats, github };
+  };
+
+  const covered = lookups([tip]);
+  assert.equal((await check(work, 'push', payload, { github: covered.github })).code, 0);
+  assert.deepEqual(covered.stats.calls, commits.slice(12).reverse());
+  assert.equal(covered.stats.peak, 8);
+
+  const none = lookups([]);
+  assert.equal((await check(work, 'push', payload, { github: none.github })).code, 1);
+  assert.equal(none.stats.calls.length, 20);
+  assert.equal(none.stats.calls[0], tip);
+  assert.equal(none.stats.peak, 8);
 });

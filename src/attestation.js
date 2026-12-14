@@ -16,7 +16,8 @@ export function isValidStep(step) {
   return typeof step === 'string' && (STANDARD_STEPS.includes(step) || FREE_STEP_RE.test(step));
 }
 
-const refPrefix = (sha) => `refs/factorylint/${sha}/`;
+const ROOT = 'refs/factorylint/';
+const refPrefix = (sha) => `${ROOT}${sha}/`;
 
 export function refName(sha, factory) {
   return `${refPrefix(sha)}${factory}`;
@@ -54,7 +55,12 @@ export function createAttestation(cwd, sha, factory, steps, remote) {
   }
   const stepsOf = () => readAttestations(cwd, sha).find((a) => a.factory === factory)?.steps ?? [];
   const local = stepsOf();
-  fetchAttestations(cwd, remote, [sha]);
+  try {
+    fetchAttestations(cwd, remote, [sha]);
+  } catch (e) {
+    // Offline or broken remote: attest from the local steps. The push reports the failure.
+    if (!(e instanceof git.RemoteUnreachable)) throw e;
+  }
   const united = [...new Set([...local, ...stepsOf(), ...steps])];
   const tag = git.mktag(cwd, tagContent(sha, factory, united, git.committerIdent(cwd)));
   const ref = refName(sha, factory);
@@ -84,34 +90,43 @@ function parseTag(tag, sha) {
 // Refspecs per `git fetch`: a long list overflows the argument size limit (E2BIG).
 const FETCH_BATCH = 200;
 
-// Fetches the attestations of several commits, FETCH_BATCH commits per git call. Throws when the
-// remote cannot be reached. The remote's refs replace the local ones, except with `keepLocal`:
-// git would overwrite a newer local attestation even without `+`, so only absent refs are fetched.
+// Fetches the attestations of several commits, FETCH_BATCH commits per git call. Throws
+// RemoteUnreachable when the remote cannot be reached: callers decide whether that is fatal.
+// The remote's refs replace the local ones, except with `keepLocal`: git would overwrite a newer
+// local attestation even without `+`, so only absent refs are fetched.
 export function fetchAttestations(cwd, remote, shas, { keepLocal = false } = {}) {
   if (!remote) return;
+  const local = keepLocal ? new Set(git.refNames(cwd, ROOT)) : null;
   for (let i = 0; i < shas.length; i += FETCH_BATCH) {
     const batch = shas.slice(i, i + FETCH_BATCH);
-    if (!keepLocal) {
+    if (!local) {
       git.fetch(cwd, remote, batch.map((sha) => `+${refPrefix(sha)}*:${refPrefix(sha)}*`));
       continue;
     }
-    const absent = git
-      .remoteRefs(cwd, remote, batch.map((sha) => `${refPrefix(sha)}*`))
-      .filter((ref) => !git.hasRef(cwd, ref));
+    const absent = git.remoteRefs(cwd, remote, batch.map((sha) => `${refPrefix(sha)}*`)).filter((ref) => !local.has(ref));
     if (absent.length > 0) git.fetch(cwd, remote, absent.map((ref) => `${ref}:${ref}`));
   }
 }
 
-// Local attestations of a commit.
-export function readAttestations(cwd, sha) {
-  const prefix = refPrefix(sha);
-  const found = [];
-  for (const tag of git.listTags(cwd, prefix)) {
-    const factory = tag.ref.slice(prefix.length);
-    const parsed = isValidFactory(factory) && parseTag(tag, sha);
-    if (parsed) found.push({ factory, ref: tag.ref, ...parsed });
+// Local attestations of several commits, by commit: one git call whatever their number.
+function readAttestationsOf(cwd, shas) {
+  const found = new Map(shas.map((sha) => [sha, []]));
+  // One commit: list its own refs only, not every attestation the clone ever collected.
+  const scope = shas.length === 1 ? refPrefix(shas[0]) : ROOT;
+  for (const tag of git.listTags(cwd, scope)) {
+    const rest = tag.ref.slice(ROOT.length);
+    const slash = rest.indexOf('/');
+    const sha = rest.slice(0, slash);
+    const factory = rest.slice(slash + 1);
+    const parsed = found.has(sha) && isValidFactory(factory) && parseTag(tag, sha);
+    if (parsed) found.get(sha).push({ factory, ref: tag.ref, ...parsed });
   }
   return found;
+}
+
+// Local attestations of a commit.
+export function readAttestations(cwd, sha) {
+  return readAttestationsOf(cwd, [sha]).get(sha);
 }
 
 export function coveredSteps(attestations) {
@@ -122,13 +137,16 @@ export function missingSteps(required, steps) {
   return required.filter((step) => !steps.includes(step));
 }
 
-// Where a local commit stands against the required steps.
-export function evaluate(cwd, sha, config) {
-  const attestations = readAttestations(cwd, sha);
+function standing(attestations, config) {
   const steps = coveredSteps(attestations);
   const missing = missingSteps(config.require, steps);
   const attested = attestations.length > 0;
   return { attestations, steps, missing, attested, compliant: attested && missing.length === 0 };
+}
+
+// Where a local commit stands against the required steps.
+export function evaluate(cwd, sha, config) {
+  return standing(readAttestations(cwd, sha), config);
 }
 
 // Walks the first-parent chain from `head`. A merge of the base branch that changed nothing
@@ -156,4 +174,35 @@ export function chainProblems(cwd, head, baseRef, config) {
     }
     sha = first;
   }
+}
+
+// Merged-pull-request lookups in flight at once.
+const MERGE_LOOKUPS = 8;
+
+// Problems of the pushed `commits`: those that are neither conforming nor an ancestor of a
+// conforming commit of the push. A commit is conforming when it is compliant or `isMerged(sha)`
+// says a merged pull request vouches for it. `before` is null when the push has no known base.
+export async function uncoveredCommits(cwd, commits, before, config, isMerged) {
+  const attestations = readAttestationsOf(cwd, commits);
+  const results = commits.map((sha) => ({ sha, result: standing(attestations.get(sha), config) }));
+  const coveredBy = (tips) =>
+    new Set(before && tips.length > 0 ? git.revList(cwd, ['--stdin'], `${tips.join('\n')}\n^${before}\n`) : []);
+
+  const covered = coveredBy(results.filter(({ result }) => result.compliant).map(({ sha }) => sha));
+  const open = results.filter(({ sha, result }) => !result.compliant && !covered.has(sha));
+  if (open.length === 0) return [];
+  // Newest first, a few lookups at a time: a merged pull request covers the commits below it,
+  // which then need no API call.
+  const uncovered = [];
+  const coveredByMerged = new Set();
+  for (let i = 0; i < open.length; i += MERGE_LOOKUPS) {
+    const batch = open.slice(i, i + MERGE_LOOKUPS).filter(({ sha }) => !coveredByMerged.has(sha));
+    const merged = (await Promise.all(batch.map(async ({ sha }) => ((await isMerged(sha)) ? sha : null)))).filter(Boolean);
+    for (const sha of coveredBy(merged)) coveredByMerged.add(sha);
+    uncovered.push(...batch.filter(({ sha }) => !coveredByMerged.has(sha)));
+  }
+  return uncovered.map(({ sha, result }) => {
+    const { subject } = git.commitInfo(cwd, sha);
+    return `${describe(sha, subject)} ${problem(result)} and does not come from a merged pull request`;
+  });
 }

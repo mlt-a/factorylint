@@ -57,6 +57,11 @@ export function setup() {
   return { remote, work };
 }
 
+// Points `origin` at a path that does not exist.
+export function breakRemote(work) {
+  sh(work, 'remote', 'set-url', 'origin', join(work, 'missing'));
+}
+
 export function clone(remote) {
   const dir = tmp('clone');
   sh(dir, 'clone', remote, '.');

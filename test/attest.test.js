@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { coveredSteps, fetchAttestations, readAttestations } from '../src/attestation.js';
-import { advanceMain, binCli, cli, clone, commit, setup, sh } from './helpers.js';
+import { advanceMain, binCli, breakRemote, cli, clone, commit, setup, sh } from './helpers.js';
 
 test('attest writes an annotated tag on HEAD with the protocol JSON', () => {
   const { work } = setup();
@@ -113,6 +113,12 @@ test('status does not replace a newer local attestation with the remote one', ()
   assert.equal(r.code, 0, r.out);
 });
 
+test('status --json has no remoteReachable without a remote', () => {
+  const { work } = setup();
+  sh(work, 'remote', 'remove', 'origin');
+  assert.equal('remoteReachable' in JSON.parse(cli(work, 'status', '--json').out), false);
+});
+
 test('status tolerates an Update branch merge when the remote default branch is known', () => {
   const { remote, work } = setup();
   sh(work, 'switch', '-c', 'feature');
@@ -152,6 +158,15 @@ test('--no-push keeps the attestation local', () => {
   assert.equal(readAttestations(work, sha).length, 1);
 });
 
+test('--no-push works with an unreachable remote', () => {
+  const { work } = setup();
+  const sha = sh(work, 'rev-parse', 'HEAD');
+  breakRemote(work);
+  const r = cli(work, 'attest', '--by', 'atelier', '--steps', 'review', '--no-push');
+  assert.equal(r.code, 0, r.err);
+  assert.equal(readAttestations(work, sha).length, 1);
+});
+
 test('status is not compliant when a required step is missing', () => {
   const { work } = setup();
   writeFileSync(join(work, '.factorylint.json'), JSON.stringify({ require: ['review', 'verify'] }));
@@ -173,6 +188,7 @@ test('status is not compliant when a required step is missing', () => {
     steps: ['review'],
     required: ['review', 'verify'],
     missing: ['verify'],
+    remoteReachable: true,
   });
 
   cli(work, 'attest', '--by', 'ci-bot', '--steps', 'verify');
@@ -191,11 +207,25 @@ test('an unreachable remote makes fetchAttestations throw and status say so', ()
   const { work } = setup();
   const sha = sh(work, 'rev-parse', 'HEAD');
   cli(work, 'attest', '--by', 'atelier', '--steps', 'review');
-  sh(work, 'remote', 'set-url', 'origin', join(work, 'missing'));
+  breakRemote(work);
   assert.throws(() => fetchAttestations(work, 'origin', [sha]));
   assert.throws(() => fetchAttestations(work, 'origin', [sha], { keepLocal: true }));
 
+  const json = JSON.parse(cli(work, 'status', '--json').out);
+  assert.equal(json.remoteReachable, false);
+
   const r = cli(work, 'status');
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /could not reach origin, using local attestations only/);
+  assert.match(r.out, /could not fetch from origin, using local attestations only/);
+});
+
+test('attest with an unreachable remote keeps the attestation local and exits 2', () => {
+  const { work } = setup();
+  const sha = sh(work, 'rev-parse', 'HEAD');
+  cli(work, 'attest', '--by', 'atelier', '--steps', 'review', '--no-push');
+  breakRemote(work);
+  const r = cli(work, 'attest', '--by', 'atelier', '--steps', 'verify');
+  assert.equal(r.code, 2);
+  assert.match(r.err, /the attestation is kept local/);
+  assert.deepEqual(readAttestations(work, sha)[0].steps, ['review', 'verify']);
 });

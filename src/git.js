@@ -5,6 +5,8 @@ export function git(cwd, args, input) {
     cwd,
     input,
     encoding: 'utf8',
+    // The default 1 MiB overflows on a long list of attestations or commits.
+    maxBuffer: 1024 * 1024 * 1024,
     stdio: ['pipe', 'pipe', 'pipe'],
   }).replace(/\n$/, '');
 }
@@ -60,18 +62,33 @@ export function push(cwd, remote, refspec) {
   git(cwd, ['push', remote, refspec]);
 }
 
-// Throws when the remote cannot be reached. A glob refspec matching nothing is not a failure.
+export class RemoteUnreachable extends Error {
+  constructor(remote, cause) {
+    super(`could not fetch from ${remote}: ${cause.message}`, { cause });
+  }
+}
+
+function onRemote(cwd, remote, args) {
+  try {
+    return git(cwd, args);
+  } catch (e) {
+    throw new RemoteUnreachable(remote, e);
+  }
+}
+
+// A glob refspec matching nothing is not a failure.
 export function fetch(cwd, remote, refspecs) {
-  git(cwd, ['fetch', '--quiet', remote, ...refspecs]);
+  onRemote(cwd, remote, ['fetch', '--quiet', remote, ...refspecs]);
 }
 
-// Names of the remote's refs matching the patterns. Throws when the remote cannot be reached.
+// Names of the remote's refs matching the patterns.
 export function remoteRefs(cwd, remote, patterns) {
-  return lines(git(cwd, ['ls-remote', '--refs', remote, ...patterns])).map((line) => line.split('\t')[1]);
+  return lines(onRemote(cwd, remote, ['ls-remote', '--refs', remote, ...patterns])).map((line) => line.split('\t')[1]);
 }
 
-export function hasRef(cwd, ref) {
-  return tryGit(cwd, ['rev-parse', '--verify', '--quiet', ref]) !== null;
+// Names of the local refs under `prefix`.
+export function refNames(cwd, prefix) {
+  return lines(git(cwd, ['for-each-ref', '--format=%(refname)', prefix]));
 }
 
 // Refs under `prefix` with their type, and for tags the commit they point at and their message.
@@ -102,13 +119,10 @@ export function mergeTree(cwd, a, b) {
   return out === null ? null : out.split('\n')[0];
 }
 
-export function revList(cwd, range) {
-  return lines(git(cwd, ['rev-list', range]));
-}
-
-// Commits reachable from any of `tips` and not from `exclude`.
-export function reachableFrom(cwd, tips, exclude) {
-  return lines(git(cwd, ['rev-list', '--stdin'], `${tips.join('\n')}\n^${exclude}\n`));
+// A long list of revisions goes through `input` with `--stdin`: as arguments it overflows the
+// argument size limit (E2BIG) on a big push.
+export function revList(cwd, args, input) {
+  return lines(git(cwd, ['rev-list', ...args], input));
 }
 
 // Every commit the first-parent walk of a pull request can visit: the chain above `base`,

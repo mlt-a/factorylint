@@ -58,14 +58,7 @@ Any new commit needs a new attestation, because an attestation covers one commit
 
 ### Steps
 
-Four standard names:
-
-- `review`: code review, by an AI or a human.
-- `simplify`: a simplification pass.
-- `verify`: lint, typecheck and tests are green.
-- `test`: a functional or UI test.
-
-A factory can add its own, written `<factory>:<step>`, for example `atelier:grill`. Anything else is an error.
+The standard steps are `review`, `simplify`, `verify` and `test`. A factory can add its own, written `<factory>:<step>`, for example `atelier:grill`. Anything else is an error. See [Vocabulary](docs/protocol.md#vocabulary).
 
 ## Check what an agent sees
 
@@ -73,9 +66,9 @@ A factory can add its own, written `<factory>:<step>`, for example `atelier:gril
 npx factorylint status
 ```
 
-It prints one short message and exits 0 when HEAD is compliant, 1 when not. `--json` prints the same facts as JSON. `--remote <name>` picks the remote to read attestations from.
+It prints one short message and exits 0 when HEAD is compliant, 1 when not. `--json` prints the same facts as JSON, with `remoteReachable` (`false` when the fetch failed, absent without a remote). `--remote <name>` picks the remote to read attestations from.
 
-`status` fetches the remote's attestations without overwriting a newer local one. If the remote cannot be reached, it says so in one line and uses the local attestations. If `<remote>/HEAD` exists, it also accepts a commit that only adds clean merges of the base branch to an attested commit (see Update branch below).
+`status` fetches the remote's attestations without overwriting a newer local one. If the fetch fails, it says so in one line and uses the local attestations. If `<remote>/HEAD` exists, it also accepts a commit that only adds clean merges of the base branch to an attested commit (see [Update branch](docs/protocol.md#update-branch)).
 
 ## Configure
 
@@ -90,11 +83,7 @@ It prints one short message and exits 0 when HEAD is compliant, 1 when not. `--j
 }
 ```
 
-- `severity`: `warn` annotates the run and passes. `error` fails the check. Default `warn`.
-- `require`: steps that the attestations of a commit must cover together. Default `["review"]`.
-- `bypassLabel`: label that bypasses the check. Default `factorylint:skip`.
-
-A missing file means these defaults. Unknown keys are rejected.
+A missing file means these defaults. Unknown keys are rejected. What each key does is in [Configuration](docs/protocol.md#configuration).
 
 ## Bypass
 
@@ -130,22 +119,11 @@ jobs:
 
 `fetch-depth: 0` is required: the check walks history. The Action runs `factorylint check`, which reads the event from `GITHUB_EVENT_NAME` and `GITHUB_EVENT_PATH`. Other events pass silently. On failure the message is also written to the job summary.
 
-### Pull requests
+The rules of the check are in [docs/protocol.md](docs/protocol.md#check-rules):
 
-1. A draft is skipped.
-2. The bypass label passes, with a notice.
-3. Otherwise the check starts at the head commit of the pull request. It passes if that commit is attested and the attestations cover `require`.
-4. If the head is not attested, but it is a clean merge of the base branch into the branch, the check continues with the first parent. Any other case fails.
-
-### Pushes to the default branch
-
-Each new commit must be attested, or come from a pull request merged into the default branch. A conforming commit also covers its ancestors in the push: a merge commit or a squash commit vouches for the commits of its pull request. Only the commits that are an ancestor of no conforming commit of the push are listed in the failure.
-
-### Failure
-
-The message says what is missing and gives two ways out: run the team's factory, then re-run this check, or ask a maintainer for the bypass label. With `severity: error` the check fails and the job exits 1. With `warn` it writes a warning and passes.
-
-In `warn`, an error of the check itself (GitHub API down, no token, unreadable event, attestations that cannot be fetched from the remote) also becomes a warning and passes. In `error`, it fails the job.
+- A ready pull request passes when its head commit is attested and the attestations cover `require`.
+- A push to the default branch passes when each commit is attested or comes from a merged pull request.
+- On failure the message says what is missing and how to get out. With `severity: error` the job fails, with `warn` it only warns.
 
 ## FAQ
 
@@ -153,10 +131,10 @@ In `warn`, an error of the check itself (GitHub API down, no token, unreadable e
 A draft is work in progress. Factories typically run when the work is ready, so the check runs when the pull request becomes ready, and again on every push after that.
 
 **What is "Update branch"?**
-The GitHub button that merges the base branch into your pull request branch. It adds a merge commit that no factory attested. factorylint accepts it when the merge is clean: the second parent is already in the base branch, and the merge result equals what `git merge-tree` computes from the two parents. A merge that resolved conflicts, or any other new commit, needs a new attestation.
+The GitHub button that merges the base branch into your pull request branch. The check accepts that merge commit when it is clean. See [Update branch](docs/protocol.md#update-branch).
 
 **What happens on a push to main?**
-Only for the default branch. Squash, rebase and merge commits made by GitHub when a pull request is merged are accepted, because GitHub links them to a merged pull request. A direct push is accepted if the commit is attested.
+Only the default branch is checked. Commits that GitHub made when merging a pull request are accepted. A direct push is accepted if the commit is attested. See [Push to the default branch](docs/protocol.md#push-to-the-default-branch).
 
 **Does the attestation live in my branches?**
 No. It is a ref under `refs/factorylint/<sha>/<factory>`, outside `refs/heads` and `refs/tags`. It does not show in the branch list or in the tag list.

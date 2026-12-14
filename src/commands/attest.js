@@ -24,17 +24,22 @@ export function run(argv, cwd, { log = console.log } = {}) {
   const root = repoRoot(cwd);
   const sha = headSha(root);
 
-  const remote = resolveRemote(root, values.remote);
+  const noPush = values['no-push'];
   // --no-push works offline: the union then covers local attestations only.
-  const { ref, steps: attested } = createAttestation(root, sha, values.by, steps, values['no-push'] ? undefined : remote);
+  const remote = noPush ? undefined : resolveRemote(root, values.remote);
+  const { ref, steps: attested } = createAttestation(root, sha, values.by, steps, remote);
   log(`factorylint: attested ${short(sha)} by ${values.by} (${attested.join(', ')})`);
 
-  if (values['no-push']) return 0;
+  if (noPush) return 0;
   if (!remote) {
     log(`factorylint: no remote "${values.remote}", attestation kept local`);
     return 0;
   }
-  pushAttestation(root, remote, ref);
+  try {
+    pushAttestation(root, remote, ref);
+  } catch (e) {
+    throw new Error(`could not push ${ref} to ${remote}, the attestation is kept local: ${e.message}`);
+  }
   log(`factorylint: pushed ${ref} to ${remote}`);
   return 0;
 }

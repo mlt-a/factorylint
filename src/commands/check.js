@@ -1,10 +1,9 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { chainProblems, evaluate, fetchAttestations } from '../attestation.js';
+import { chainProblems, fetchAttestations, uncoveredCommits } from '../attestation.js';
 import { loadConfig } from '../config.js';
 import { annotate, createClient } from '../github.js';
 import * as git from '../git.js';
-import { describe, problem } from '../messages.js';
 
 export const USAGE = `Usage: factorylint check [--remote origin]
 
@@ -37,27 +36,15 @@ async function pullRequestProblems({ cwd, payload, config, remote, client }) {
 
 async function pushProblems({ cwd, payload, config, remote, client }) {
   const { before, after } = payload;
-  if (payload.ref !== `refs/heads/${payload.repository?.default_branch}`) return { skip: null };
+  const defaultBranch = payload.repository?.default_branch;
+  if (payload.ref !== `refs/heads/${defaultBranch}`) return { skip: null };
   const hasBefore = before && !NULL_SHA.test(before) && git.revParse(cwd, before);
-  const commits = hasBefore ? git.revList(cwd, `${before}..${after}`) : [after];
+  const commits = hasBefore ? git.revList(cwd, [`${before}..${after}`]) : [after];
   fetchAttestations(cwd, remote, commits);
-  const results = commits.map((sha) => ({ sha, result: evaluate(cwd, sha, config) }));
-  const failing = results.filter(({ result }) => !result.compliant);
-  const merged = await Promise.all(failing.map(({ sha }) => client.hasMergedPull(sha, payload.repository?.default_branch)));
-  // A conforming commit covers its ancestors in the push: a merge or a squash commit vouches for
-  // the commits of its pull request.
-  const conforming = [
-    ...results.filter(({ result }) => result.compliant).map(({ sha }) => sha),
-    ...failing.filter((_, i) => merged[i]).map(({ sha }) => sha),
-  ];
-  const covered = new Set(hasBefore && conforming.length > 0 ? git.reachableFrom(cwd, conforming, before) : []);
   return {
-    problems: failing
-      .filter(({ sha }, i) => !merged[i] && !covered.has(sha))
-      .map(({ sha, result }) => {
-        const { subject } = git.commitInfo(cwd, sha);
-        return `${describe(sha, subject)} ${problem(result)} and does not come from a merged pull request`;
-      }),
+    problems: await uncoveredCommits(cwd, commits, hasBefore ? before : null, config, (sha) =>
+      client.hasMergedPull(sha, defaultBranch),
+    ),
   };
 }
 

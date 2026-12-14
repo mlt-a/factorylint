@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util';
 import { chainProblems, evaluate, fetchAttestations } from '../attestation.js';
 import { loadConfig } from '../config.js';
-import { REMOTE_OPTION, firstParentChain, headSha, repoRoot, resolveRemote, revParse, short } from '../git.js';
+import { REMOTE_OPTION, RemoteUnreachable, firstParentChain, headSha, repoRoot, resolveRemote, revParse, short } from '../git.js';
 import { problem } from '../messages.js';
 
 export const USAGE = `Usage: factorylint status [--json] [--remote origin]
@@ -24,10 +24,14 @@ export function run(argv, cwd, { log = console.log } = {}) {
   // The base is the remote's default branch, when known: it lets Update branch merges pass.
   const base = remote && revParse(root, `${remote}/HEAD`);
   const baseRef = base ? `${remote}/HEAD` : null;
+  const shas = baseRef ? firstParentChain(root, baseRef, sha) : [sha];
+  let remoteReachable = remote ? true : undefined;
   try {
-    fetchAttestations(root, remote, baseRef ? firstParentChain(root, baseRef, sha) : [sha], { keepLocal: true });
-  } catch {
-    if (!values.json) log(`factorylint: could not reach ${remote}, using local attestations only.`);
+    fetchAttestations(root, remote, shas, { keepLocal: true });
+  } catch (e) {
+    if (!(e instanceof RemoteUnreachable)) throw e;
+    remoteReachable = false;
+    if (!values.json) log(`factorylint: could not fetch from ${remote}, using local attestations only.`);
   }
   const result = evaluate(root, sha, config);
   const { attestations, steps, missing, attested } = result;
@@ -45,6 +49,7 @@ export function run(argv, cwd, { log = console.log } = {}) {
         steps,
         required: config.require,
         missing,
+        remoteReachable,
       }),
     );
     return compliant ? 0 : 1;
